@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#10141c"><title>Eye Bot</title>
+<style>
+:root{--bg:#10141c;--card:#182030;--ink:#e8edf5;--dim:#8a96ab;--up:#3ddc97;--dn:#ff6b6b;--amb:#f5b942;font-family:system-ui,-apple-system,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);padding:env(safe-area-inset-top) 14px calc(env(safe-area-inset-bottom) + 20px);max-width:520px;margin:auto}
+h1{font-size:15px;font-weight:600;color:var(--dim);margin:14px 0 8px;display:flex;justify-content:space-between}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:10px}
+.big{font-size:34px;font-weight:700;line-height:1.1}.row{display:flex;justify-content:space-between;gap:8px}
+.dim{color:var(--dim);font-size:13px}.up{color:var(--up)}.dn{color:var(--dn)}.amb{color:var(--amb)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}.v{font-size:20px;font-weight:600}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 2px;text-align:left;border-bottom:1px solid #243049}th{color:var(--dim);font-weight:500}
+label{display:flex;justify-content:space-between;align-items:center;font-size:14px;margin:8px 0}
+input{width:84px;background:#0d1118;color:var(--ink);border:1px solid #2a3750;border-radius:8px;padding:8px;font-size:16px;text-align:right}
+button{background:#243049;color:var(--ink);border:0;border-radius:10px;padding:10px 14px;font-size:14px}
+</style></head><body>
+<h1><span>BTC 15-min · paper</span><span id="st">connecting…</span></h1>
+<div class="card"><div class="dim">Decision</div><div class="big" id="dec">…</div><div class="dim" id="why"></div></div>
+<div class="grid">
+<div class="card"><div class="dim">Spot vs strike</div><div class="v" id="gap">–</div><div class="dim" id="sp"></div></div>
+<div class="card"><div class="dim">Time left</div><div class="v" id="tl">–</div><div class="dim" id="tk"></div></div>
+<div class="card"><div class="dim">Model chance UP</div><div class="v" id="p">–</div><div class="dim" id="vol"></div></div>
+<div class="card"><div class="dim">Market ask Yes / No</div><div class="v" id="ask">–</div><div class="dim" id="edge"></div></div>
+</div>
+<div class="card"><div class="row"><b>Results</b><span class="dim" id="sum"></span></div>
+<div class="dim" id="cal" style="margin:6px 0"></div>
+<table><thead><tr><th>Side</th><th>Price</th><th>Model</th><th>Result</th><th>P&L</th></tr></thead><tbody id="log"></tbody></table></div>
+<div class="card"><b>Settings</b>
+<label>Stake per trade ($)<input id="stake" type="number" value="10"></label>
+<label>Min edge after fees (¢)<input id="edge_min" type="number" value="4"></label>
+<label>Max entry price (¢)<input id="maxp" type="number" value="88"></label>
+<label>Stop after daily loss ($)<input id="cap" type="number" value="30"></label>
+<label>Spot basis vs index ($)<input id="basis" type="number" value="0"></label>
+<button id="reset">Clear history</button></div>
+<p class="dim">Paper trading only. No orders are placed. Keep this page open for the bot to run.</p>
+<script>
+const $=id=>document.getElementById(id);
+const L=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},S=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+let trades=L('trades',[]);
+['stake','edge_min','maxp','cap','basis'].forEach(id=>{const v=L('s_'+id,null);if(v!=null)$(id).value=v;$(id).onchange=()=>S('s_'+id,+$(id).value)});
+$('reset').onclick=()=>{if(confirm('Clear all paper trades?')){trades=[];S('trades',trades);render()}};
+const erf=x=>{const s=Math.sign(x);x=Math.abs(x);const t=1/(1+.3275911*x);return s*(1-(((((1.061405429*t-1.453152027)*t)+1.421413741)*t-.284496736)*t+.254829592)*t*Math.exp(-x*x))};
+const Phi=z=>.5*(1+erf(z/Math.SQRT2));
+const fee=c=>Math.ceil(7*c*(1-c))/100; // Kalshi taker fee per contract, ~0.07*c*(1-c)
+function sigmaSec(cl){if(cl.length<8)return null;const r=[];for(let i=1;i<cl.length;i++)r.push(Math.log(cl[i]/cl[i-1]));
+ const m=r.reduce((a,b)=>a+b,0)/r.length;const v=r.reduce((a,b)=>a+(b-m)**2,0)/(r.length-1);return Math.sqrt(v)/Math.sqrt(60)}
+const f$=n=>n.toLocaleString('en-US',{maximumFractionDigits:2});
+let last=null;
+async function tick(){
+ try{
+  const d=await (await fetch('/api/data',{cache:'no-store'})).json();
+  if(d.error)throw d.error; last=d;$('st').textContent='live';
+  settle(d.results);
+  const m=d.market; if(!m){$('dec').textContent='No open market';return}
+  const T=Math.max(0,(new Date(m.close)-Date.now())/1000), S=d.spot+ +$('basis').value, K=m.strike;
+  const sg=sigmaSec(d.closes); if(!sg){$('dec').textContent='Warming up';return}
+  const sd=Math.max(S*sg*Math.sqrt(Math.max(T-60,0)+Math.min(T,60)/3),S*sg*4);
+  const p=Phi((S-K)/sd);
+  $('gap').innerHTML=`<span class="${S>=K?'up':'dn'}">${S>=K?'+':'−'}$${f$(Math.abs(S-K))}</span>`;
+  $('sp').textContent=`spot $${f$(S)} · strike $${f$(K)}`;
+  $('tl').textContent=`${Math.floor(T/60)}:${String(Math.floor(T%60)).padStart(2,'0')}`;$('tk').textContent=m.ticker;
+  $('p').textContent=(p*100).toFixed(1)+'%';$('vol').textContent=`1-min vol ±${(sg*Math.sqrt(60)*100).toFixed(3)}%`;
+  const ya=m.yesAsk,na=m.noAsk; $('ask').textContent=`${ya!=null?Math.round(ya*100):'–'}¢ / ${na!=null?Math.round(na*100):'–'}¢`;
+  const ey=ya!=null?p-ya-fee(ya):-1, en=na!=null?(1-p)-na-fee(na):-1;
+  const side=ey>=en?'YES':'NO', edge=Math.max(ey,en), price=side==='YES'?ya:na;
+  $('edge').textContent=`best edge ${(edge*100).toFixed(1)}¢ after fees (${side})`;
+  const need=+$('edge_min').value/100, today=new Date().toDateString();
+  const dayPL=trades.filter(t=>t.day===today&&t.pl!=null).reduce((a,t)=>a+t.pl,0);
+  let dec='SKIP',why='';
+  if(dayPL<=-+$('cap').value){why='Daily loss cap hit. Bot paused.'}
+  else if(T<30){why='Too close to the close.'}
+  else if(T>780){why='Waiting: window just opened, price discovery is noisy.'}
+  else if(price==null||price>+$('maxp').value/100){why='Price too high: tiny upside, big downside.'}
+  else if(edge<need){why=`Edge ${(edge*100).toFixed(1)}¢ is under your ${(need*100)}¢ minimum.`}
+  else if(trades.some(t=>t.ticker===m.ticker)){dec='HOLDING';why='Already in this window.'}
+  else{ const n=Math.floor(+$('stake').value/price); if(n>0){dec='BUY '+side;why=`${n} @ ${Math.round(price*100)}¢ (paper)`;
+    trades.push({ticker:m.ticker,side,price,n,fee:fee(price)*n,p:side==='YES'?p:1-p,day:today,ts:Date.now(),result:null,pl:null});localStorage.setItem('trades',JSON.stringify(trades))}}
+  $('dec').className='big '+(dec.startsWith('BUY')?(side==='YES'?'up':'dn'):dec==='SKIP'?'':'amb');$('dec').textContent=dec;$('why').textContent=why;
+  render();
+ }catch(e){$('st').textContent='offline';}
+}
+function settle(res){let ch=false;trades.forEach(t=>{if(t.result==null&&res&&res[t.ticker]){t.result=res[t.ticker];const win=(t.result==='yes')===(t.side==='YES');t.win=win;t.pl=(win?(1-t.price)*t.n:-t.price*t.n)-t.fee;ch=true}});if(ch)S('trades',trades)}
+function render(){
+ const done=trades.filter(t=>t.pl!=null),pl=done.reduce((a,t)=>a+t.pl,0),w=done.filter(t=>t.win).length;
+ $('sum').innerHTML=`${done.length} done · ${done.length?Math.round(w/done.length*100):0}% won · <span class="${pl>=0?'up':'dn'}">${pl>=0?'+':'−'}$${f$(Math.abs(pl))}</span>`;
+ const b=[[.5,.7],[.7,.85],[.85,1.01]].map(([a,z])=>{const x=done.filter(t=>t.p>=a&&t.p<z);return x.length?`${Math.round(a*100)}–${Math.min(100,Math.round(z*100))}%: won ${Math.round(x.filter(t=>t.win).length/x.length*100)}% (${x.length})`:null}).filter(Boolean);
+ $('cal').textContent=b.length?'Calibration — '+b.join(' · '):'Calibration shows after a few settled trades.';
+ $('log').innerHTML=trades.slice(-12).reverse().map(t=>`<tr><td>${t.side}</td><td>${Math.round(t.price*100)}¢×${t.n}</td><td>${Math.round(t.p*100)}%</td><td>${t.result==null?'open':t.win?'win':'loss'}</td><td class="${t.pl>0?'up':t.pl<0?'dn':''}">${t.pl==null?'':(t.pl>=0?'+':'−')+'$'+f$(Math.abs(t.pl))}</td></tr>`).join('');
+}
+render();tick();setInterval(tick,3000);
+</script></body></html>
