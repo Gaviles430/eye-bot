@@ -1,0 +1,11 @@
+The full patched index.html with the positive-edge filter is ready.
+
+Download it from the chat and replace index.html in this repo, then redeploy on Vercel.
+
+Filter conditions:
+- modelEdgePP >= 4
+- conf >= 0.55
+- T between 90 and 450 seconds
+- buy price between 0.15 and 0.90
+
+The decision path blocks when these are not met.
