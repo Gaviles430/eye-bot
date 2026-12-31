@@ -1,0 +1,10 @@
+Positive-edge filter has been prepared.
+
+The full patched index.html is available.
+
+Key addition:
+const modelEdgePP = (p - mktPrice) * 100;
+const conf = Math.max(p, 1-p);
+const edgeOk = modelEdgePP >= 4 && conf >= 0.55 && T >= 90 && T <= 450 && price != null && price >= 0.15 && price <= 0.90;
+
+Buy path blocks when !edgeOk.
